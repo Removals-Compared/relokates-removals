@@ -100,6 +100,16 @@ export async function appendNote(id, text) {
 export const createAppointment = (row) => insertRow(APPTS, row);
 export const updateAppointment = (id, patch) => updateById(APPTS, id, patch);
 
+export async function getAppointment(id) {
+  const rows = await q(`SELECT * FROM ${APPTS} WHERE id = $1 LIMIT 1`, [id]);
+  return rows[0] || null;
+}
+
+export async function deleteAppointment(id) {
+  const rows = await q(`DELETE FROM ${APPTS} WHERE id = $1 RETURNING *`, [id]);
+  return rows[0] || null;
+}
+
 // Delete a quote and any related appointments. Tolerates the
 // appointments table not existing.
 export async function deleteQuote(id) {

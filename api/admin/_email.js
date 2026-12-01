@@ -90,3 +90,44 @@ export async function sendBookingConfirmation({ customer, scheduledFor, address,
     html: shellHtml(body),
   });
 }
+
+const WHAT = { survey: 'pre-move survey', packing: 'packing day', move: 'moving date' };
+const WHAT_LABEL = { survey: 'Survey', packing: 'Packing day', move: 'Move' };
+
+// Sent only when the admin ticks "Email the customer the new date" while
+// rescheduling a booking.
+export async function sendRescheduleNotice({ customer, type, scheduledFor, previousFor, address }) {
+  const when = formatDateTime(scheduledFor);
+  const what = WHAT[type] || 'booking';
+  const body = `
+    <p style="font-size:15px">Hello ${customer.name},</p>
+    <p style="font-size:15px;line-height:1.7">Your <strong>${what}</strong> with Relokates Removals has been moved. It is now booked for <strong style="color:#B8932A">${when}</strong>.</p>
+    ${previousFor ? `<p style="font-size:14px;line-height:1.7"><strong>Previously:</strong><br>${formatDateTime(previousFor)}</p>` : ''}
+    ${address ? `<p style="font-size:14px;line-height:1.7"><strong>Address:</strong><br>${address}</p>` : ''}
+    <p style="font-size:14px;line-height:1.7">Everything else about your booking stays the same.</p>
+  `;
+  return transporter.sendMail({
+    from: 'Relokates Removals <info@relokates.co.uk>',
+    to: customer.email,
+    subject: `${WHAT_LABEL[type] || 'Booking'} moved to ${when} - Relokates Removals`,
+    html: shellHtml(body),
+  });
+}
+
+// Sent only by the "Cancel booking" button. "Remove" never emails.
+export async function sendCancellationNotice({ customer, type, scheduledFor, address }) {
+  const when = formatDateTime(scheduledFor);
+  const what = WHAT[type] || 'booking';
+  const body = `
+    <p style="font-size:15px">Hello ${customer.name},</p>
+    <p style="font-size:15px;line-height:1.7">This confirms that your <strong>${what}</strong> with Relokates Removals, booked for <strong style="color:#B8932A">${when}</strong>, has been cancelled.</p>
+    ${address ? `<p style="font-size:14px;line-height:1.7"><strong>Address:</strong><br>${address}</p>` : ''}
+    <p style="font-size:14px;line-height:1.7">If you were not expecting this, or would like to rebook, please get in touch.</p>
+  `;
+  return transporter.sendMail({
+    from: 'Relokates Removals <info@relokates.co.uk>',
+    to: customer.email,
+    subject: `${WHAT_LABEL[type] || 'Booking'} cancelled - ${when} - Relokates Removals`,
+    html: shellHtml(body),
+  });
+}
