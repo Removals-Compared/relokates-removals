@@ -116,7 +116,7 @@ export async function createReminderEvent({ quote, date, time, note }) {
 export async function deleteEvent(eventId) {
   if (!eventId) return true;
   const token = await getAccessToken();
-  const res = await fetch(`${CAL_BASE}/calendars/${encodeURIComponent(CAL_ID)}/events/${encodeURIComponent(eventId)}`, {
+  const res = await fetch(`${CAL_BASE}/calendars/${encodeURIComponent(CAL_ID)}/events/${encodeURIComponent(eventId)}?sendUpdates=none`, {
     method: 'DELETE',
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -124,4 +124,16 @@ export async function deleteEvent(eventId) {
     throw new Error(`gcal deleteEvent ${res.status}: ${await res.text()}`);
   }
   return true;
+}
+
+// Move an existing event without notifying the guest (the customer).
+export async function updateEvent(eventId, patch) {
+  const token = await getAccessToken();
+  const res = await fetch(`${CAL_BASE}/calendars/${encodeURIComponent(CAL_ID)}/events/${encodeURIComponent(eventId)}?sendUpdates=none`, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+  if (!res.ok) throw new Error(`gcal updateEvent ${res.status}: ${await res.text()}`);
+  return (await res.json()).id;
 }

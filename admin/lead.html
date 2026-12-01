@@ -357,6 +357,7 @@ button.review:hover{background:#FEF08A}
     <div class="card">
       <h2>Appointments &amp; bookings</h2>
       <div id="appts"></div>
+      <div class="flash" id="apptFlash"></div>
     </div>
   </div>
 
@@ -851,8 +852,84 @@ function renderAppts(appts) {
         ${a.gcal_event_id ? ' &middot; calendar &check;' : ' &middot; calendar &cross;'}
       </div>
       ${a.notes ? `<div class="meta" style="margin-top:6px;white-space:pre-wrap">${esc(a.notes)}</div>` : ''}
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+        <button type="button" class="ghost" data-appt-resched="${esc(a.id)}">Reschedule</button>
+        <button type="button" class="lose staff-hide" data-appt-remove="${esc(a.id)}" data-notify="1" title="Cancels the booking and emails the customer">Cancel booking</button>
+        <button type="button" class="ghost staff-hide" data-appt-remove="${esc(a.id)}" title="Takes the booking off without telling the customer">Remove (no email)</button>
+      </div>
+      <div data-appt-form="${esc(a.id)}" style="display:none;margin-top:10px">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+          <div><label>New date</label><input type="date" class="appt-new-date" value="${esc(apptLocal(a.scheduled_for).date)}"></div>
+          <div><label>New time</label><input type="time" class="appt-new-time" value="${esc(apptLocal(a.scheduled_for).time)}"></div>
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;margin:10px 0 4px;font-weight:600"><input type="checkbox" class="appt-notify" checked style="width:auto"> Email the customer the new date</label>
+        <p class="muted" style="font-size:12px;margin:0 0 8px">Untick to move it quietly. Your Google Calendar entry moves either way.</p>
+        <div style="display:flex;gap:8px">
+          <button type="button" class="ghost" data-appt-save="${esc(a.id)}">Save new date</button>
+          <button type="button" class="ghost" data-appt-close="${esc(a.id)}">Close</button>
+        </div>
+      </div>
     </div>
   `).join('');
+  wireApptEdit(el, appts);
+}
+
+// A stored UTC instant as the date and time inputs show it on this device.
+function apptLocal(v) {
+  const d = new Date(v); if (isNaN(d)) return { date: '', time: '' };
+  const p = (n) => String(n).padStart(2, '0');
+  return { date: d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()), time: p(d.getHours()) + ':' + p(d.getMinutes()) };
+}
+
+// Reschedule, Cancel booking and Remove on an existing booking.
+// Reschedule emails only when its box is ticked; Cancel booking always
+// emails; Remove never does.
+function wireApptEdit(el, appts) {
+  const flash = document.getElementById('apptFlash');
+  const formOf = (aid) => el.querySelector('[data-appt-form="' + aid + '"]');
+  el.querySelectorAll('[data-appt-resched]').forEach(b => b.addEventListener('click', () => {
+    const f = formOf(b.dataset.apptResched); f.style.display = f.style.display === 'none' ? '' : 'none';
+  }));
+  el.querySelectorAll('[data-appt-close]').forEach(b => b.addEventListener('click', () => { formOf(b.dataset.apptClose).style.display = 'none'; }));
+  el.querySelectorAll('[data-appt-save]').forEach(b => b.addEventListener('click', async () => {
+    const aid = b.dataset.apptSave, f = formOf(aid);
+    const date = f.querySelector('.appt-new-date').value, time = f.querySelector('.appt-new-time').value;
+    if (!date || !time) { showFlash(flash, 'Please choose a date and time.', false); return; }
+    const notify = f.querySelector('.appt-notify').checked;
+    b.disabled = true;
+    try {
+      const res = await fetch('/api/admin/appointment', {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: aid, scheduled_for: new Date(date + 'T' + time).toISOString(), notify }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || !d.ok) { showFlash(flash, 'Could not move it: ' + (d.error || 'error'), false); b.disabled = false; return; }
+      const errs = d.errors || [];
+      await load();
+      if (errs.length) showFlash(flash, 'Booking moved, but ' + errs.map(e => (e.step === 'email' ? 'the email was not sent' : 'the calendar did not update') + ' (' + e.message + ')').join(' and '), false);
+      else showFlash(flash, d.emailed ? 'Booking moved. The customer has been emailed the new date.' : 'Booking moved. No email was sent to the customer.', true);
+    } catch (e) { showFlash(flash, 'Network error, please try again.', false); b.disabled = false; }
+  }));
+  el.querySelectorAll('[data-appt-remove]').forEach(b => b.addEventListener('click', async () => {
+    const aid = b.dataset.apptRemove, notify = b.dataset.notify === '1';
+    const a = appts.find(x => String(x.id) === String(aid)) || {};
+    const what = (a.type === 'survey' ? 'survey' : a.type === 'packing' ? 'packing day' : 'moving day') + ' on ' + fmt(a.scheduled_for);
+    if (notify && !(quote && quote.email)) { showFlash(flash, 'There is no email address for this customer, so they cannot be told. Use Remove (no email) instead.', false); return; }
+    const ask = notify
+      ? 'Cancel the ' + what + ' and email ' + quote.email + ' to say it is cancelled? It also comes off your Google Calendar. This cannot be undone.'
+      : 'Remove the ' + what + '? It also comes off your Google Calendar. The customer is NOT emailed. This cannot be undone.';
+    if (!confirm(ask)) return;
+    b.disabled = true;
+    try {
+      const res = await fetch('/api/admin/appointment?id=' + encodeURIComponent(aid) + (notify ? '&notify=1' : ''), { method: 'DELETE' });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || !d.ok) { showFlash(flash, 'Could not take it off: ' + (d.error || 'error'), false); b.disabled = false; return; }
+      const errs = d.errors || [];
+      await load();
+      if (errs.length) showFlash(flash, 'Booking taken off, but ' + errs.map(e => (e.step === 'email' ? 'the cancellation email was not sent' : 'the calendar entry could not be removed') + ' (' + e.message + ')').join(' and '), false);
+      else showFlash(flash, d.emailed ? 'Booking cancelled. The customer has been emailed.' : 'Booking removed. No email was sent to the customer.', true);
+    } catch (e) { showFlash(flash, 'Network error, please try again.', false); b.disabled = false; }
+  }));
 }
 
 // Note add

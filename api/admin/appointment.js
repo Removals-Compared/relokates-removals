@@ -6,14 +6,41 @@
 //   4. Quote status auto-advance
 
 import { requireAuthWithBranch, selectBranchDb, actorName } from './_session.js';
-import { getQuote, createAppointment, updateAppointment, updateQuote, fetchMovesOnDate, appendNote, logActivity } from './_db.js';
-import { createEvent, buildAppointmentEvent, isGcalConfigured } from './_gcal.js';
-import { sendSurveyConfirmation, sendBookingConfirmation, sendPackingConfirmation } from './_email.js';
+import { getQuote, createAppointment, updateAppointment, updateQuote, fetchMovesOnDate, appendNote, logActivity,
+  getAppointment, deleteAppointment } from './_db.js';
+import { createEvent, buildAppointmentEvent, isGcalConfigured, updateEvent, deleteEvent } from './_gcal.js';
+import { sendSurveyConfirmation, sendBookingConfirmation, sendPackingConfirmation,
+  sendRescheduleNotice, sendCancellationNotice } from './_email.js';
+import { rescheduleAppointment, removeAppointment } from './_appt-actions.js';
 
 export default async function handler(req, res) {
   const auth = requireAuthWithBranch(req, res);
   if (!auth) return;
   if (!selectBranchDb(auth, res)) return;
+
+  // Changes to an existing booking. Scoped to the session's branch.
+  if (req.method === 'PATCH' || req.method === 'DELETE') {
+    const deps = { getAppointment, updateAppointment, deleteAppointment, getQuote, updateQuote, appendNote, logActivity,
+      updateEvent, deleteEvent, sendRescheduleNotice, sendCancellationNotice };
+    const actor = actorName(req);
+    const branchSource = auth.branchSource || null;
+    try {
+      if (req.method === 'DELETE') {
+        // "Remove" is silent; ?notify=1 is "Cancel booking" (emails the customer).
+        if (auth.role === 'staff') return res.status(403).json({ error: 'removing a booking is not available on the staff login' });
+        const id = (req.body && req.body.id) || req.query.id;
+        const out = await removeAppointment(deps, { id, actor, notify: req.query.notify === '1', branchSource });
+        return res.status(out.status).json(out.body);
+      }
+      const b = req.body || {};
+      const out = await rescheduleAppointment(deps, { id: b.id, scheduled_for: b.scheduled_for, actor, notify: b.notify === true, branchSource });
+      return res.status(out.status).json(out.body);
+    } catch (e) {
+      console.error('appointment change', e);
+      return res.status(500).json({ ok: false, error: String(e.message || e) });
+    }
+  }
+
   if (req.method !== 'POST') return res.status(405).json({ error: 'method not allowed' });
 
   const { lead_id, type, scheduled_for, duration_minutes = 60, address, notes } = req.body || {};
